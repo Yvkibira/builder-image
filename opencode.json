@@ -25,9 +25,14 @@
     },
     "permissions": [
         {
+            "action": "shell",
+            "resource": "*",
+            "effect": "allow"
+        },
+        {
             "action": "question",
             "resource": "*",
-            "effect": "deny"
+            "effect": "allow"
         },
         {
             "action": "read",
