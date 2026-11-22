@@ -10,6 +10,19 @@
         }
     },
     "update": "disable",
+    "mcp": {
+        "servers": {
+            "shika": {
+                "type": "remote",
+                "url": "{env:SHIKA_MCP_URL}",
+                "oauth": false,
+                "codemode": false,
+                "headers": {
+                    "Authorization": "Bearer {env:SHIKA_MCP_TOKEN}"
+                }
+            }
+        }
+    },
     "policies": [
         {
             "action": "provider.use",
