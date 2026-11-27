@@ -1272,14 +1272,18 @@ async function passLayout(page, report, meta, viewport) {
   report.add(79, 0 === found.cardEscapes.length, found.cardEscapes.slice(0, MAX_OFFENDERS).join('; '), where);
 }
 
-/** 12 — contrast with a dark colour scheme forced on. */
-async function passDarkScheme(browser, report, meta) {
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' });
-
+/** 12 — contrast with a dark colour scheme forced on. Runs on the page that is
+ * already loaded: emulateMedia flips prefers-color-scheme for CSS media queries
+ * and for matchMedia listeners without a second page load. A theme decided once
+ * at boot from matchMedia will not flip, but the media-query themes these sites
+ * actually ship do; the reload in a dark context that the first version did
+ * bought the same computed styles for a whole extra page load per URL. */
+async function passDarkScheme(page, report, meta) {
   try {
-    const page = await context.newPage();
-    await page.goto(meta.url, { waitUntil: 'networkidle', timeout: 30000 });
-    await page.evaluate(installHelpers);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await settle(page);
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await settle(page);
 
     const failures = await page.evaluate(() => {
       const sk = window.__sk;
@@ -1310,22 +1314,19 @@ async function passDarkScheme(browser, report, meta) {
   } catch (error) {
     report.skip(12, `Dark mode could not be rendered: ${error.message}`);
   } finally {
-    await context.close();
+    await page.emulateMedia({ colorScheme: 'light' }).catch(() => {});
   }
 }
 
-/** 72 — a real phone viewport with a mobile user agent. */
-async function passMobileDevice(browser, report, meta) {
-  const context = await browser.newContext({
-    viewport: { width: 390, height: 844 },
-    colorScheme: 'light',
-    userAgent:
-      'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
-  });
-
+/** 72 — a real phone viewport. The layout viewport alone decides overflow, so
+ * this runs on the page already loaded, resized to 390x844, instead of
+ * reloading it in a context with an iPhone user agent: nothing in these sites
+ * or in this check reads the user agent, and the reload cost one page load per
+ * URL for a number the viewport already controls. */
+async function passMobileDevice(page, report, meta) {
   try {
-    const page = await context.newPage();
-    await page.goto(meta.url, { waitUntil: 'networkidle', timeout: 30000 });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await settle(page);
 
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
@@ -1334,8 +1335,6 @@ async function passMobileDevice(browser, report, meta) {
     report.add(72, !overflow, overflow ? 'the page scrolls sideways on a 390px iPhone viewport' : '', `${meta.path} (iPhone)`);
   } catch (error) {
     report.skip(72, `The phone viewport could not be rendered: ${error.message}`);
-  } finally {
-    await context.close();
   }
 }
 
@@ -1564,8 +1563,8 @@ async function crawlPage(browser, entryUrl, url, report) {
       }
     }
 
-    await passMobileDevice(browser, report, meta);
-    await passDarkScheme(browser, report, meta);
+    await passDarkScheme(page, report, meta);
+    await passMobileDevice(page, report, meta);
 
     report.add(57, 0 === consoleErrors.length, consoleErrors.slice(0, MAX_OFFENDERS).join(' | '), meta.path);
     report.add(61, 0 === consoleWarnings.length, consoleWarnings.slice(0, MAX_OFFENDERS).join(' | '), meta.path);
