@@ -155,6 +155,30 @@ const VIEWPORTS = [
 
 const MAX_OFFENDERS = 5;
 
+// Two animation frames is a style recalc plus a paint — the least a resize or
+// a late mutation needs before checks look at the DOM — and `cap` bounds the
+// wait if frames are throttled. This replaces the fixed sleeps, which always
+// paid their full duration even when the page had already settled.
+function settle(page, cap = 150) {
+  return page
+    .evaluate(
+      (limit) =>
+        new Promise((resolve) => {
+          let done = false;
+          const finish = () => {
+            if (!done) {
+              done = true;
+              resolve();
+            }
+          };
+          requestAnimationFrame(() => requestAnimationFrame(finish));
+          setTimeout(finish, limit);
+        }),
+      cap,
+    )
+    .catch(() => {});
+}
+
 // ---------------------------------------------------------------------------
 // In-page helpers. Installed into the page before checks run.
 // ---------------------------------------------------------------------------
@@ -1524,12 +1548,12 @@ async function crawlPage(browser, entryUrl, url, report) {
       return meta;
     }
 
-    await page.waitForTimeout(300);
+    await settle(page, 200);
     await page.evaluate(installHelpers);
 
     for (const viewport of VIEWPORTS) {
       await page.setViewportSize({ width: viewport.width, height: viewport.height });
-      await page.waitForTimeout(120);
+      await settle(page, 120);
 
       if ('desktop' === viewport.name) {
         await passDesktop(page, report, meta);
