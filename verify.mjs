@@ -160,6 +160,8 @@ const MAX_OFFENDERS = 5;
 // loads, four viewports, axe — and one Chromium multiplexes them fine; the
 // ceiling keeps memory bounded in the small containers this runs in.
 const CONCURRENCY = Math.min(8, Math.max(1, Number(process.env.SITE_CHECK_CONCURRENCY) || 3));
+// Internal-link checks (check 40) resolved per chunk.
+const LINK_CONCURRENCY = 8;
 
 // Two animation frames is a style recalc plus a paint — the least a resize or
 // a late mutation needs before checks look at the DOM — and `cap` bounds the
@@ -1804,8 +1806,12 @@ try {
   }
 
   // A link inside a collapsed menu was never rendered, so it is never crawled.
-  // Request every internal href directly so a dead one is still caught.
+  // Request every internal href directly so a dead one is still caught. The
+  // requests are independent GETs against a local dev server, so they fly in
+  // chunks instead of one-per-wait: one slow link no longer holds up the ones
+  // queued behind it.
   const context = await browser.newContext();
+  const targets = [];
 
   for (const page of pages) {
     for (const href of page.links) {
@@ -1817,14 +1823,23 @@ try {
       }
 
       if (linkStatus.has(absolute)) continue;
-
-      try {
-        const response = await context.request.get(absolute, { timeout: 15000, maxRedirects: 3 });
-        linkStatus.set(absolute, response.status());
-      } catch {
-        linkStatus.set(absolute, 0);
-      }
+      // Reserve before flight so a later chunk cannot repeat a link.
+      linkStatus.set(absolute, 0);
+      targets.push(absolute);
     }
+  }
+
+  for (let start = 0; start < targets.length; start += LINK_CONCURRENCY) {
+    await Promise.all(
+      targets.slice(start, start + LINK_CONCURRENCY).map(async (absolute) => {
+        try {
+          const response = await context.request.get(absolute, { timeout: 15000, maxRedirects: 3 });
+          linkStatus.set(absolute, response.status());
+        } catch {
+          linkStatus.set(absolute, 0);
+        }
+      }),
+    );
   }
 
   await context.close();
