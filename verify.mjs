@@ -11,6 +11,7 @@
 //
 // Environment:
 //   SITE_CHECK_BUDGET_SECONDS  crawl budget, default 240
+//   SITE_CHECK_CONCURRENCY     pages verified at once, default 3
 //   SITE_CHECK_WORKSPACE       project root to scan for source, default /workspace
 //
 // Prints a JSON report on stdout between sentinels so a noisy container cannot
@@ -154,6 +155,11 @@ const VIEWPORTS = [
 ];
 
 const MAX_OFFENDERS = 5;
+
+// Pages verified at once. Each page is several seconds of browser work —
+// loads, four viewports, axe — and one Chromium multiplexes them fine; the
+// ceiling keeps memory bounded in the small containers this runs in.
+const CONCURRENCY = Math.min(8, Math.max(1, Number(process.env.SITE_CHECK_CONCURRENCY) || 3));
 
 // Two animation frames is a style recalc plus a paint — the least a resize or
 // a late mutation needs before checks look at the DOM — and `cap` bounds the
@@ -1498,7 +1504,7 @@ const shortPath = (url, base) => {
   }
 };
 
-async function crawlPage(browser, entryUrl, url, report) {
+async function crawlPage(entryUrl, url, report) {
   const meta = {
     url,
     path: shortPath(url, entryUrl),
@@ -1746,34 +1752,49 @@ try {
 
   browser = await chromium.launch({ args: ['--no-sandbox'] });
 
+  // Pages run a wave of CONCURRENCY at a time in the one browser: each page is
+  // seconds of browser work and Chromium multiplexes them. Waves discover links
+  // in the same breadth-first order the sequential loop did, so both cover the
+  // same pages, and the budget check sits where it always did — before the next
+  // page starts, so an overspend is bounded by one wave.
   const queue = [entryUrl];
   const seen = new Set();
   const queued = new Set([pageKey(entryUrl)]);
 
-  while (queue.length > 0) {
+  while (queue.length > 0 && !truncated) {
     if (Date.now() > deadline) {
       truncated = true;
       break;
     }
 
-    const url = queue.shift();
-    // Compare normalised addresses: the entry url arrives without a trailing
-    // slash and a nav link to "/" resolves with one, which crawled the home
-    // page twice and then failed the unique-title check against itself.
-    const key = pageKey(url);
-    if (seen.has(key)) continue;
-    seen.add(key);
+    const batch = [];
+    while (batch.length < CONCURRENCY && queue.length > 0) {
+      const url = queue.shift();
+      // Compare normalised addresses: the entry url arrives without a trailing
+      // slash and a nav link to "/" resolves with one, which crawled the home
+      // page twice and then failed the unique-title check against itself.
+      const key = pageKey(url);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      batch.push(url);
+    }
+    if (0 === batch.length) continue;
 
-    const page = await crawlPage(browser, entryUrl, url, report);
-    pages.push(page);
+    const crawled = await Promise.all(
+      batch.map((url) => crawlPage(entryUrl, url, report)),
+    );
 
-    for (const link of page.internalUrls) {
-      const resolved = new URL(link);
-      if (resolved.hash) continue;
-      const linkKey = pageKey(link);
-      if (seen.has(linkKey) || queued.has(linkKey)) continue;
-      queued.add(linkKey);
-      queue.push(link);
+    for (const page of crawled) {
+      pages.push(page);
+
+      for (const link of page.internalUrls) {
+        const resolved = new URL(link);
+        if (resolved.hash) continue;
+        const linkKey = pageKey(link);
+        if (seen.has(linkKey) || queued.has(linkKey)) continue;
+        queued.add(linkKey);
+        queue.push(link);
+      }
     }
   }
 
