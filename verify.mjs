@@ -1750,7 +1750,12 @@ let browser = null;
 try {
   passSource(workspaceRoot, report);
 
-  browser = await chromium.launch({ args: ['--no-sandbox'] });
+  // Concurrent pages share /dev/shm, and the small containers this runs in
+  // often give it the docker default of 64MB — enough for one renderer, not
+  // for CONCURRENCY of them. /dev/shm-usage off moves those files to /tmp so
+  // the wave pool cannot crash the browser on a page count the old
+  // one-at-a-time loop never reached.
+  browser = await chromium.launch({ args: ['--no-sandbox', '--disable-dev-shm-usage'] });
 
   // Pages run a wave of CONCURRENCY at a time in the one browser: each page is
   // seconds of browser work and Chromium multiplexes them. Waves discover links
