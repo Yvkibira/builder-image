@@ -18,6 +18,12 @@
 // corrupt it, and exits 1 when a blocking check failed. The exit status is only
 // for humans and CI; read the report for anything else.
 //
+// Where the time goes, and what keeps it down: pages are verified concurrently
+// (a wave of SITE_CHECK_CONCURRENCY at a time in one browser), every page is
+// loaded exactly once — the dark-scheme and phone-viewport checks emulate on
+// the page that is already loaded rather than reloading it in fresh contexts —
+// and the waits between checks are two animation frames, not fixed sleeps.
+//
 // Every check declares a severity:
 //   block — a real defect. Any block failure keeps the site unpublished.
 //   warn  — worth fixing, reported back, never blocks publishing.
